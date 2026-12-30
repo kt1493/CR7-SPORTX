@@ -1,0 +1,618 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>CR7 SportX | FC Mobile Tournaments</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://unpkg.com/react@18/umd/react.production.min.js" crossorigin></script>
+  <script src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js" crossorigin></script>
+  <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+  <style>
+    body { background: #07090F; color: #fff; font-family: system-ui, -apple-system, sans-serif; margin: 0; }
+    .no-scrollbar::-webkit-scrollbar { display: none; }
+    .no-scrollbar { -ms-overflow-style: none; scrollbar-width: none; }
+  </style>
+</head>
+<body>
+  <div id="root"></div>
+
+  <script type="text/babel">
+    const { useState, useEffect, useMemo, useRef } = React;
+
+    const STORAGE_KEY = 'cr7_sportx_live_v1';
+    const ADMIN_PASS = 'TUSHOR7';
+
+    const ROUND_MAP = {
+      8: [{ key: 'qf', label: 'QF', count: 4 }, { key: 'sf', label: 'SF', count: 2 }, { key: 'final', label: 'FINAL', count: 1 }],
+      16: [{ key: 'r16', label: 'R16', count: 8 }, { key: 'qf', label: 'QF', count: 4 }, { key: 'sf', label: 'SF', count: 2 }, { key: 'final', label: 'FINAL', count: 1 }],
+      32: [{ key: 'r32', label: 'R32', count: 16 }, { key: 'r16', label: 'R16', count: 8 }, { key: 'qf', label: 'QF', count: 4 }, { key: 'sf', label: 'SF', count: 2 }, { key: 'final', label: 'FINAL', count: 1 }],
+      64: [{ key: 'r64', label: 'R64', count: 32 }, { key: 'r32', label: 'R32', count: 16 }, { key: 'r16', label: 'R16', count: 8 }, { key: 'qf', label: 'QF', count: 4 }, { key: 'sf', label: 'SF', count: 2 }, { key: 'final', label: 'FINAL', count: 1 }],
+      128: [{ key: 'r128', label: 'R128', count: 64 }, { key: 'r64', label: 'R64', count: 32 }, { key: 'r32', label: 'R32', count: 16 }, { key: 'r16', label: 'R16', count: 8 }, { key: 'qf', label: 'QF', count: 4 }, { key: 'sf', label: 'SF', count: 2 }, { key: 'final', label: 'FINAL', count: 1 }]
+    };
+
+    const createBracket = (size = 32) => {
+      const s = ROUND_MAP[size] ? Number(size) : 32;
+      const b = { size: s, champion: null };
+      ROUND_MAP[s].forEach(r => {
+        b[r.key] = Array.from({ length: r.count }, (_, i) => ({ id: `${r.label}-${i + 1}`, p1: null, p2: null, winner: null }));
+      });
+      return b;
+    };
+
+    const addPlayerToBracket = (bracket, player) => {
+      const copy = JSON.parse(JSON.stringify(bracket));
+      const firstKey = ROUND_MAP[copy.size][0].key;
+      const round = copy[firstKey];
+      if (round.some(m => m.p1?.id === player.id || m.p2?.id === player.id)) return copy;
+      for (let i = 0; i < round.length; i++) {
+        if (!round[i].p1) { round[i].p1 = player; break; }
+        if (!round[i].p2) { round[i].p2 = player; break; }
+      }
+      return copy;
+    };
+
+    const INITIAL_DATA = {
+      settings: {
+        brandName: 'CR7 SportX',
+        upiId: 'deewana-02x@axl',
+        instaLink: 'https://instagram.com/cr7_sportx',
+        prize1: 'Cash Prize + Certificate + Gift',
+        prize2: 'Cash Prize + Certificate',
+        prize3: 'Gift + Certificate'
+      },
+      announcements: [
+        { id: 'a1', text: 'Welcome to CR7 SportX FC Mobile Community! Profile tab mein account banayein aur tournament join karein.', date: '30 Dec 2026' }
+      ],
+      users: [],
+      tournaments: [
+        {
+          id: 't-free-32',
+          title: 'Free 32-Slot Cup',
+          type: 'Free',
+          fee: 0,
+          prizePool: '+16 Ranking PTS',
+          regLastDate: '1 Jan, 6:00 PM',
+          matchDateTime: '2 Jan, 8:00 PM',
+          maxSlots: 32,
+          status: 'Open',
+          winnerName: '',
+          bracket: createBracket(32)
+        },
+        {
+          id: 't-paid-32',
+          title: 'CR7 Pro Paid Cup',
+          type: 'Paid',
+          fee: 21,
+          prizePool: '₹201 1st Prize + ₹101 2nd Prize',
+          regLastDate: '1 Jan, 7:00 PM',
+          matchDateTime: '3 Jan, 9:00 PM',
+          maxSlots: 32,
+          status: 'Open',
+          winnerName: '',
+          bracket: createBracket(32)
+        }
+      ],
+      registrations: [],
+      payments: [],
+      chats: {},
+      currentUserId: null
+    };
+
+    function loadData() {
+      try {
+        const raw = localStorage.getItem(STORAGE_KEY);
+        return raw ? { ...INITIAL_DATA, ...JSON.parse(raw) } : INITIAL_DATA;
+      } catch {
+        return INITIAL_DATA;
+      }
+    }
+
+    function App() {
+      const [data, setData] = useState(loadData);
+      const [tab, setTab] = useState('home');
+      const [toast, setToast] = useState('');
+      const [adminUnlocked, setAdminUnlocked] = useState(false);
+      const [showAdminLogin, setShowAdminLogin] = useState(false);
+      const [passInput, setPassInput] = useState('');
+      const [payModal, setPayModal] = useState(null);
+      const [utr, setUtr] = useState('');
+      const [chatKey, setChatKey] = useState(null);
+      const [chatMsg, setChatMsg] = useState('');
+      const [tourneyFilter, setTourneyFilter] = useState('All');
+      const [selectedBracketId, setSelectedBracketId] = useState('t-free-32');
+
+      // Profile form
+      const me = useMemo(() => data.users.find(u => u.id === data.currentUserId) || null, [data.users, data.currentUserId]);
+      const [fcName, setFcName] = useState(me?.fcName || '');
+      const [insta, setInsta] = useState(me?.insta || '');
+      const [avatar, setAvatar] = useState(me?.avatar || '');
+
+      // Admin new tournament form
+      const [newT, setNewT] = useState({ title: '', type: 'Free', fee: 0, prizePool: '+16 Ranking PTS', maxSlots: 32, matchDateTime: '3 Jan, 9:00 PM' });
+      const [newAnn, setNewAnn] = useState('');
+
+      useEffect(() => {
+        try { localStorage.setItem(STORAGE_KEY, JSON.stringify(data)); } catch {}
+      }, [data]);
+
+      useEffect(() => {
+        setFcName(me?.fcName || '');
+        setInsta(me?.insta || '');
+        setAvatar(me?.avatar || '');
+      }, [me?.id]);
+
+      const notify = (msg) => {
+        setToast(msg);
+        setTimeout(() => setToast(''), 2800);
+      };
+
+      const handleAvatarUpload = (e) => {
+        const file = e.target.files?.[0];
+        if (!file) return;
+        const reader = new FileReader();
+        reader.onload = () => setAvatar(reader.result);
+        reader.readAsDataURL(file);
+      };
+
+      const saveProfile = (e) => {
+        e.preventDefault();
+        if (!fcName.trim() || !insta.trim()) return notify('Name aur Instagram ID zaroori hai!');
+        if (me) {
+          setData(prev => ({
+            ...prev,
+            users: prev.users.map(u => u.id === me.id ? { ...u, fcName: fcName.trim(), insta: insta.trim().replace(/^@/, ''), avatar } : u)
+          }));
+          notify('Profile update ho gaya!');
+        } else {
+          const id = 'u-' + Date.now();
+          const newUser = { id, fcName: fcName.trim(), insta: insta.trim().replace(/^@/, ''), avatar, points: 0, wins: 0, approved: true };
+          setData(prev => ({ ...prev, users: [...prev.users, newUser], currentUserId: id }));
+          notify('Account ban gaya! Ab join kar sakte ho.');
+        }
+      };
+
+      const joinTournament = (t) => {
+        if (!me) { setTab('profile'); return notify('Pehle Profile tab mein account banayein!'); }
+        if (data.registrations.some(r => r.userId === me.id && r.tourneyId === t.id && r.status !== 'Rejected')) {
+          return notify('Aap already registered hain!');
+        }
+        if (t.type === 'Paid') {
+          setPayModal(t);
+          setUtr('');
+        } else {
+          const reg = { id: 'reg-' + Date.now(), userId: me.id, userName: me.fcName, insta: me.insta, tourneyId: t.id, tourneyTitle: t.title, type: 'Free', status: 'Pending' };
+          setData(prev => ({ ...prev, registrations: [...prev.registrations, reg] }));
+          notify('Free entry request bhej diya! Admin approve karega.');
+        }
+      };
+
+      const submitPaidUTR = (e) => {
+        e.preventDefault();
+        if (utr.trim().length < 10) return notify('Sahi 12-digit UTR number daalein!');
+        const reg = { id: 'reg-' + Date.now(), userId: me.id, userName: me.fcName, insta: me.insta, tourneyId: payModal.id, tourneyTitle: payModal.title, type: 'Paid', fee: payModal.fee, utr: utr.trim(), status: 'Pending' };
+        setData(prev => ({ ...prev, registrations: [...prev.registrations, reg] }));
+        setPayModal(null);
+        notify('UTR submit ho gaya! Admin verify karega.');
+      };
+
+      const approveReg = (reg) => {
+        setData(prev => ({
+          ...prev,
+          registrations: prev.registrations.map(r => r.id === reg.id ? { ...r, status: 'Approved' } : r),
+          tournaments: prev.tournaments.map(t => t.id === reg.tourneyId ? {
+            ...t,
+            bracket: addPlayerToBracket(t.bracket, { id: reg.userId, name: reg.userName, insta: reg.insta })
+          } : t)
+        }));
+        notify(`${reg.userName} approved aur bracket mein add ho gaya!`);
+      };
+
+      const rejectReg = (reg) => {
+        setData(prev => ({
+          ...prev,
+          registrations: prev.registrations.map(r => r.id === reg.id ? { ...r, status: 'Rejected' } : r)
+        }));
+        notify(`${reg.userName} reject ho gaya.`);
+      };
+
+      const setMatchWinner = (tourneyId, roundKey, matchId, winner) => {
+        setData(prev => {
+          const tourneys = prev.tournaments.map(t => {
+            if (t.id !== tourneyId) return t;
+            const b = JSON.parse(JSON.stringify(t.bracket));
+            const rDefs = ROUND_MAP[b.size];
+            const rIdx = rDefs.findIndex(r => r.key === roundKey);
+            const mIdx = b[roundKey].findIndex(m => m.id === matchId);
+            b[roundKey][mIdx].winner = winner;
+
+            if (rIdx + 1 < rDefs.length) {
+              const nextKey = rDefs[rIdx + 1].key;
+              const nextMatchIdx = Math.floor(mIdx / 2);
+              if (mIdx % 2 === 0) b[nextKey][nextMatchIdx].p1 = winner;
+              else b[nextKey][nextMatchIdx].p2 = winner;
+            } else {
+              b.champion = winner;
+              t.winnerName = winner.name;
+            }
+            return { ...t, bracket: b };
+          });
+
+          const tObj = prev.tournaments.find(t => t.id === tourneyId);
+          const users = tObj?.type === 'Free'
+            ? prev.users.map(u => u.id === winner.id ? { ...u, points: (u.points || 0) + 16, wins: (u.wins || 0) + 1 } : u)
+            : prev.users;
+
+          return { ...prev, tournaments: tourneys, users };
+        });
+        notify(`${winner.name} winner set ho gaya!`);
+      };
+
+      const sendChat = (e) => {
+        e.preventDefault();
+        if (!chatMsg.trim() || !chatKey) return;
+        const msg = { id: Date.now(), sender: me?.fcName || (adminUnlocked ? 'Admin' : 'Player'), text: chatMsg.trim(), time: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) };
+        setData(prev => ({ ...prev, chats: { ...prev.chats, [chatKey]: [...(prev.chats[chatKey] || []), msg] } }));
+        setChatMsg('');
+      };
+
+      const createTournament = (e) => {
+        e.preventDefault();
+        if (!newT.title.trim()) return;
+        const t = {
+          id: 't-' + Date.now(),
+          ...newT,
+          fee: newT.type === 'Free' ? 0 : Number(newT.fee || 21),
+          regLastDate: 'TBD',
+          status: 'Open',
+          winnerName: '',
+          bracket: createBracket(Number(newT.maxSlots))
+        };
+        setData(prev => ({ ...prev, tournaments: [t, ...prev.tournaments] }));
+        setNewT({ title: '', type: 'Free', fee: 0, prizePool: '+16 Ranking PTS', maxSlots: 32, matchDateTime: '3 Jan, 9:00 PM' });
+        notify('Naya tournament ban gaya!');
+      };
+
+      const addAnnouncement = (e) => {
+        e.preventDefault();
+        if (!newAnn.trim()) return;
+        setData(prev => ({ ...prev, announcements: [{ id: 'a-' + Date.now(), text: newAnn.trim(), date: 'Today' }, ...prev.announcements] }));
+        setNewAnn('');
+        notify('Announcement add ho gaya!');
+      };
+
+      const activeBracketT = data.tournaments.find(t => t.id === selectedBracketId) || data.tournaments[0];
+      const leaderboard = [...data.users].sort((a, b) => (b.points || 0) - (a.points || 0));
+      const champions = data.tournaments.filter(t => t.winnerName);
+
+      return (
+        <div className="min-h-screen bg-[#07090F] text-white pb-24 max-w-md mx-auto relative border-x border-slate-800/60">
+          {/* Toast */}
+          {toast && (
+            <div className="fixed top-4 left-1/2 -translate-x-1/2 z-50 bg-[#00F0FF] text-[#07090F] font-black text-xs px-4 py-2.5 rounded-full shadow-xl">
+              {toast}
+            </div>
+          )}
+
+          {/* Header */}
+          <header className="sticky top-0 z-30 bg-[#07090F]/95 backdrop-blur border-b border-slate-800 px-4 py-3 flex items-center justify-between">
+            <div className="flex items-center gap-2.5">
+              <div className="w-9 h-9 rounded-xl bg-gradient-to-br from-[#00F0FF] to-[#FF2A5F] flex items-center justify-center font-black text-sm text-[#07090F]">CR7</div>
+              <div>
+                <h1 className="font-black text-sm leading-tight">{data.settings.brandName}</h1>
+                <p className="text-[10px] text-[#00F0FF] font-semibold">FC Mobile Community</p>
+              </div>
+            </div>
+            <button
+              onClick={() => adminUnlocked ? setTab('admin') : setShowAdminLogin(true)}
+              className={`px-3 py-1.5 rounded-lg text-[11px] font-bold border ${adminUnlocked ? 'border-[#00F0FF] text-[#00F0FF] bg-[#00F0FF]/10' : 'border-slate-700 text-slate-300'}`}
+            >
+              {adminUnlocked ? 'Admin ON' : 'Admin'}
+            </button>
+          </header>
+
+          {/* Main Content */}
+          <main className="p-4 space-y-4">
+            {/* HOME */}
+            {tab === 'home' && (
+              <>
+                <div className="bg-gradient-to-r from-[#0F1420] to-[#1A1025] border border-[#00F0FF]/30 rounded-2xl p-4">
+                  <span className="text-[10px] font-black uppercase tracking-wider text-[#FFB800]">Live Community</span>
+                  <h2 className="text-lg font-black mt-1">CR7 SportX Tournaments</h2>
+                  <p className="text-xs text-slate-300 mt-1">Free wins = +16 Ranking PTS. Paid wins = Cash Prize. Instagram followers only.</p>
+                </div>
+
+                {/* Announcements */}
+                <div className="bg-[#0F1420] border border-slate-800 rounded-2xl p-3 space-y-2">
+                  <h3 className="text-xs font-black text-[#00F0FF] uppercase">Announcements</h3>
+                  {data.announcements.map(a => (
+                    <div key={a.id} className="text-xs text-slate-200 bg-slate-900/70 rounded-xl p-2.5 border border-slate-800">
+                      <p>{a.text}</p>
+                      <span className="text-[10px] text-slate-500">{a.date}</span>
+                    </div>
+                  ))}
+                </div>
+
+                {/* Filter */}
+                <div className="flex gap-2">
+                  {['All', 'Free', 'Paid'].map(f => (
+                    <button key={f} onClick={() => setTourneyFilter(f)} className={`px-3 py-1.5 rounded-lg text-xs font-bold ${tourneyFilter === f ? 'bg-[#00F0FF] text-[#07090F]' : 'bg-[#0F1420] text-slate-400 border border-slate-800'}`}>
+                      {f}
+                    </button>
+                  ))}
+                </div>
+
+                {/* Tournaments */}
+                <div className="space-y-3">
+                  {data.tournaments.filter(t => tourneyFilter === 'All' || t.type === tourneyFilter).map(t => {
+                    const count = data.registrations.filter(r => r.tourneyId === t.id && r.status === 'Approved').length;
+                    const myReg = me ? data.registrations.find(r => r.tourneyId === t.id && r.userId === me.id) : null;
+                    return (
+                      <div key={t.id} className="bg-[#0F1420] border border-slate-800 rounded-2xl p-4 space-y-2.5">
+                        <div className="flex items-start justify-between">
+                          <div>
+                            <span className={`text-[10px] font-black px-2 py-0.5 rounded-full ${t.type === 'Free' ? 'bg-emerald-500/20 text-emerald-400' : 'bg-[#FFB800]/20 text-[#FFB800]'}`}>
+                              {t.type === 'Free' ? 'FREE' : `PAID ₹${t.fee}`}
+                            </span>
+                            <h3 className="font-black text-base mt-1">{t.title}</h3>
+                          </div>
+                          <span className="text-xs font-black bg-slate-900 border border-slate-700 px-2.5 py-1 rounded-lg">{count}/{t.maxSlots}</span>
+                        </div>
+                        <div className="text-xs text-slate-400 space-y-0.5">
+                          <p>Prize: <span className="text-white font-semibold">{t.prizePool}</span></p>
+                          <p>Match Time: <span className="text-slate-200">{t.matchDateTime}</span></p>
+                        </div>
+                        <div className="flex gap-2 pt-1">
+                          <button
+                            onClick={() => joinTournament(t)}
+                            className={`flex-1 py-2.5 rounded-xl font-black text-xs ${myReg ? 'bg-slate-800 text-slate-300' : 'bg-gradient-to-r from-[#00F0FF] to-[#FF2A5F] text-white'}`}
+                          >
+                            {myReg ? `Status: ${myReg.status}` : t.type === 'Free' ? 'Join Free' : `Pay ₹${t.fee} & Join`}
+                          </button>
+                          <button
+                            onClick={() => { setSelectedBracketId(t.id); setTab('bracket'); }}
+                            className="px-4 py-2.5 rounded-xl bg-slate-900 border border-slate-700 text-xs font-bold"
+                          >
+                            Bracket
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </>
+            )}
+
+            {/* BRACKET */}
+            {tab === 'bracket' && activeBracketT && (
+              <div className="space-y-3">
+                <select
+                  value={activeBracketT.id}
+                  onChange={e => setSelectedBracketId(e.target.value)}
+                  className="w-full bg-[#0F1420] border border-slate-700 rounded-xl px-3 py-2.5 text-sm font-bold"
+                >
+                  {data.tournaments.map(t => <option key={t.id} value={t.id}>{t.title} ({t.maxSlots} Slots)</option>)}
+                </select>
+
+                {activeBracketT.winnerName && (
+                  <div className="bg-[#FFB800]/15 border border-[#FFB800]/50 rounded-2xl p-3 text-center">
+                    <p className="text-[10px] font-black text-[#FFB800] uppercase">Champion</p>
+                    <p className="text-lg font-black">{activeBracketT.winnerName}</p>
+                  </div>
+                )}
+
+                <div className="space-y-4">
+                  {(ROUND_MAP[activeBracketT.bracket.size] || []).map(rDef => (
+                    <div key={rDef.key} className="space-y-2">
+                      <h3 className="text-xs font-black text-[#00F0FF] uppercase">{rDef.label}</h3>
+                      {activeBracketT.bracket[rDef.key].map((m, idx) => (
+                        <div key={m.id} className="bg-[#0F1420] border border-slate-800 rounded-xl p-3 space-y-2">
+                          <div className="flex justify-between items-center text-[10px] text-slate-400">
+                            <span>Match #{idx + 1}</span>
+                            {m.p1 && m.p2 && (
+                              <button onClick={() => setChatKey(`${activeBracketT.id}-${m.id}`)} className="text-[#00F0FF] font-bold">Open Chat</button>
+                            )}
+                          </div>
+                          <div className="flex items-center justify-between gap-2">
+                            <button
+                              disabled={!adminUnlocked || !m.p1}
+                              onClick={() => m.p1 && setMatchWinner(activeBracketT.id, rDef.key, m.id, m.p1)}
+                              className={`flex-1 py-2 px-2 rounded-lg text-xs font-bold truncate border ${m.winner?.id === m.p1?.id ? 'border-emerald-400 bg-emerald-500/20 text-emerald-300' : 'border-slate-700 bg-slate-900'}`}
+                            >
+                              {m.p1?.name || 'TBD'}
+                            </button>
+                            <span className="text-[10px] text-slate-500 font-black">VS</span>
+                            <button
+                              disabled={!adminUnlocked || !m.p2}
+                              onClick={() => m.p2 && setMatchWinner(activeBracketT.id, rDef.key, m.id, m.p2)}
+                              className={`flex-1 py-2 px-2 rounded-lg text-xs font-bold truncate border ${m.winner?.id === m.p2?.id ? 'border-emerald-400 bg-emerald-500/20 text-emerald-300' : 'border-slate-700 bg-slate-900'}`}
+                            >
+                              {m.p2?.name || 'TBD'}
+                            </button>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            {/* RANKINGS & CHAMPIONS */}
+            {tab === 'rank' && (
+              <div className="space-y-4">
+                <div className="bg-[#0F1420] border border-slate-800 rounded-2xl p-4 space-y-2">
+                  <h2 className="font-black text-sm text-[#FFB800]">Leaderboard (Free Wins Only)</h2>
+                  {leaderboard.length === 0 ? (
+                    <p className="text-xs text-slate-400">Abhi koi player nahi hai.</p>
+                  ) : leaderboard.map((u, i) => (
+                    <div key={u.id} className="flex items-center justify-between bg-slate-900 rounded-xl p-2.5 border border-slate-800">
+                      <div className="flex items-center gap-2.5">
+                        <span className="w-6 text-center font-black text-xs text-[#00F0FF]">#{i + 1}</span>
+                        <div>
+                          <p className="text-xs font-black">{u.fcName}</p>
+                          <p className="text-[10px] text-slate-400">@{u.insta}</p>
+                        </div>
+                      </div>
+                      <span className="text-xs font-black text-[#FFB800]">{u.points || 0} PTS</span>
+                    </div>
+                  ))}
+                </div>
+
+                <div className="bg-[#0F1420] border border-slate-800 rounded-2xl p-4 space-y-2">
+                  <h2 className="font-black text-sm text-[#00F0FF]">Hall of Champions</h2>
+                  {champions.length === 0 ? (
+                    <p className="text-xs text-slate-400">Abhi koi champion decide nahi hua.</p>
+                  ) : champions.map(c => (
+                    <div key={c.id} className="flex justify-between items-center bg-slate-900 rounded-xl p-2.5 border border-slate-800">
+                      <span className="text-xs font-bold">{c.title}</span>
+                      <span className="text-xs font-black text-emerald-400">{c.winnerName}</span>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            {/* PROFILE */}
+            {tab === 'profile' && (
+              <form onSubmit={saveProfile} className="bg-[#0F1420] border border-slate-800 rounded-2xl p-4 space-y-3">
+                <h2 className="font-black text-base">{me ? 'My Profile' : 'Create Account'}</h2>
+                <div className="flex items-center gap-3">
+                  {avatar ? (
+                    <img src={avatar} alt="Avatar" className="w-14 h-14 rounded-full object-cover border border-[#00F0FF]" />
+                  ) : (
+                    <div className="w-14 h-14 rounded-full bg-slate-800 flex items-center justify-center text-lg font-black">{fcName ? fcName[0].toUpperCase() : '?'}</div>
+                  )}
+                  <label className="px-3 py-2 bg-slate-800 rounded-xl text-xs font-bold cursor-pointer">
+                    Upload Photo
+                    <input type="file" accept="image/*" onChange={handleAvatarUpload} className="hidden" />
+                  </label>
+                </div>
+                <input value={fcName} onChange={e => setFcName(e.target.value)} placeholder="FC Mobile Name" className="w-full bg-slate-900 border border-slate-700 rounded-xl px-3 py-2.5 text-sm" />
+                <input value={insta} onChange={e => setInsta(e.target.value)} placeholder="Instagram Username" className="w-full bg-slate-900 border border-slate-700 rounded-xl px-3 py-2.5 text-sm" />
+                <button type="submit" className="w-full py-3 rounded-xl bg-gradient-to-r from-[#00F0FF] to-[#FF2A5F] font-black text-sm">
+                  {me ? 'Update Profile' : 'Create Profile'}
+                </button>
+              </form>
+            )}
+
+            {/* ADMIN PANEL */}
+            {tab === 'admin' && adminUnlocked && (
+              <div className="space-y-4">
+                <div className="bg-[#0F1420] border border-[#00F0FF]/40 rounded-2xl p-4 space-y-2">
+                  <h2 className="font-black text-sm text-[#00F0FF]">Pending Registrations ({data.registrations.filter(r => r.status === 'Pending').length})</h2>
+                  {data.registrations.filter(r => r.status === 'Pending').map(r => (
+                    <div key={r.id} className="bg-slate-900 border border-slate-800 rounded-xl p-3 space-y-2">
+                      <div className="text-xs">
+                        <p className="font-black">{r.userName} <span className="text-slate-400">(@{r.insta})</span></p>
+                        <p className="text-slate-400">{r.tourneyTitle} • {r.type} {r.utr ? `• UTR: ${r.utr}` : ''}</p>
+                      </div>
+                      <div className="flex gap-2">
+                        <button onClick={() => approveReg(r)} className="flex-1 py-1.5 rounded-lg bg-emerald-500 text-black font-black text-xs">Approve</button>
+                        <button onClick={() => rejectReg(r)} className="flex-1 py-1.5 rounded-lg bg-rose-500 text-white font-black text-xs">Reject</button>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+
+                <form onSubmit={createTournament} className="bg-[#0F1420] border border-slate-800 rounded-2xl p-4 space-y-2.5">
+                  <h3 className="font-black text-sm">Create Tournament</h3>
+                  <input value={newT.title} onChange={e => setNewT({ ...newT, title: e.target.value })} placeholder="Tournament Name" className="w-full bg-slate-900 border border-slate-700 rounded-xl px-3 py-2 text-xs" />
+                  <div className="flex gap-2">
+                    <select value={newT.type} onChange={e => setNewT({ ...newT, type: e.target.value })} className="flex-1 bg-slate-900 border border-slate-700 rounded-xl px-2 py-2 text-xs">
+                      <option>Free</option>
+                      <option>Paid</option>
+                    </select>
+                    <select value={newT.maxSlots} onChange={e => setNewT({ ...newT, maxSlots: e.target.value })} className="flex-1 bg-slate-900 border border-slate-700 rounded-xl px-2 py-2 text-xs">
+                      {[8, 16, 32, 64, 128].map(s => <option key={s} value={s}>{s} Slots</option>)}
+                    </select>
+                  </div>
+                  {newT.type === 'Paid' && (
+                    <input type="number" value={newT.fee} onChange={e => setNewT({ ...newT, fee: e.target.value })} placeholder="Fee ₹" className="w-full bg-slate-900 border border-slate-700 rounded-xl px-3 py-2 text-xs" />
+                  )}
+                  <input value={newT.prizePool} onChange={e => setNewT({ ...newT, prizePool: e.target.value })} placeholder="Prize Pool" className="w-full bg-slate-900 border border-slate-700 rounded-xl px-3 py-2 text-xs" />
+                  <button type="submit" className="w-full py-2.5 rounded-xl bg-[#00F0FF] text-[#07090F] font-black text-xs">Add Tournament</button>
+                </form>
+
+                <form onSubmit={addAnnouncement} className="bg-[#0F1420] border border-slate-800 rounded-2xl p-4 space-y-2">
+                  <h3 className="font-black text-sm">Post Announcement</h3>
+                  <input value={newAnn} onChange={e => setNewAnn(e.target.value)} placeholder="Type update..." className="w-full bg-slate-900 border border-slate-700 rounded-xl px-3 py-2 text-xs" />
+                  <button type="submit" className="w-full py-2 rounded-xl bg-slate-700 font-black text-xs">Post</button>
+                </form>
+              </div>
+            )}
+          </main>
+
+          {/* Bottom Nav */}
+          <nav className="fixed bottom-0 left-1/2 -translate-x-1/2 w-full max-w-md bg-[#0F1420]/95 backdrop-blur border-t border-slate-800 flex justify-around py-2.5 z-30">
+            {[
+              { id: 'home', label: 'Home' },
+              { id: 'bracket', label: 'Bracket' },
+              { id: 'rank', label: 'Rankings' },
+              { id: 'profile', label: 'Profile' }
+            ].map(n => (
+              <button key={n.id} onClick={() => setTab(n.id)} className={`text-xs font-black px-3 py-1.5 rounded-xl ${tab === n.id ? 'bg-[#00F0FF]/15 text-[#00F0FF]' : 'text-slate-400'}`}>
+                {n.label}
+              </button>
+            ))}
+          </nav>
+
+          {/* Admin Login Modal */}
+          {showAdminLogin && (
+            <div className="fixed inset-0 bg-black/80 z-50 flex items-center justify-center p-4">
+              <form onSubmit={(e) => { e.preventDefault(); if (passInput === ADMIN_PASS) { setAdminUnlocked(true); setShowAdminLogin(false); setTab('admin'); setPassInput(''); } else notify('Galat Password!'); }} className="bg-[#0F1420] border border-slate-700 rounded-2xl p-5 w-full max-w-xs space-y-3">
+                <h3 className="font-black text-sm">Admin Login</h3>
+                <input type="password" value={passInput} onChange={e => setPassInput(e.target.value)} placeholder="Password" className="w-full bg-slate-900 border border-slate-700 rounded-xl px-3 py-2 text-sm" />
+                <div className="flex gap-2">
+                  <button type="button" onClick={() => setShowAdminLogin(false)} className="flex-1 py-2 rounded-xl bg-slate-800 text-xs font-bold">Cancel</button>
+                  <button type="submit" className="flex-1 py-2 rounded-xl bg-[#00F0FF] text-[#07090F] text-xs font-black">Unlock</button>
+                </div>
+              </form>
+            </div>
+          )}
+
+          {/* Paid UTR Modal */}
+          {payModal && (
+            <div className="fixed inset-0 bg-black/80 z-50 flex items-center justify-center p-4">
+              <form onSubmit={submitPaidUTR} className="bg-[#0F1420] border border-slate-700 rounded-2xl p-5 w-full max-w-xs space-y-3">
+                <h3 className="font-black text-sm">Pay ₹{payModal.fee} via UPI</h3>
+                <p className="text-xs text-[#00F0FF] font-mono bg-slate-900 p-2 rounded-lg text-center">{data.settings.upiId}</p>
+                <input value={utr} onChange={e => setUtr(e.target.value)} placeholder="12-digit UTR Number" className="w-full bg-slate-900 border border-slate-700 rounded-xl px-3 py-2 text-sm" />
+                <div className="flex gap-2">
+                  <button type="button" onClick={() => setPayModal(null)} className="flex-1 py-2 rounded-xl bg-slate-800 text-xs font-bold">Cancel</button>
+                  <button type="submit" className="flex-1 py-2 rounded-xl bg-[#FFB800] text-black text-xs font-black">Submit UTR</button>
+                </div>
+              </form>
+            </div>
+          )}
+
+          {/* Chat Modal */}
+          {chatKey && (
+            <div className="fixed inset-0 bg-black/80 z-50 flex items-center justify-center p-4">
+              <div className="bg-[#0F1420] border border-slate-700 rounded-2xl p-4 w-full max-w-xs flex flex-col max-h-[70vh]">
+                <div className="flex justify-between items-center pb-2 border-b border-slate-800">
+                  <h3 className="font-black text-xs">Match Chat</h3>
+                  <button onClick={() => setChatKey(null)} className="text-xs text-slate-400">Close</button>
+                </div>
+                <div className="flex-1 overflow-y-auto py-3 space-y-2">
+                  {(data.chats[chatKey] || []).map(m => (
+                    <div key={m.id} className="bg-slate-900 rounded-xl p-2 text-xs">
+                      <span className="font-black text-[#00F0FF]">{m.sender}: </span>{m.text}
+                    </div>
+                  ))}
+                </div>
+                <form onSubmit={sendChat} className="flex gap-2 pt-2">
+                  <input value={chatMsg} onChange={e => setChatMsg(e.target.value)} placeholder="Message..." className="flex-1 bg-slate-900 border border-slate-700 rounded-xl px-3 py-2 text-xs" />
+                  <button type="submit" className="px-3 py-2 bg-[#00F0FF] text-[#07090F] rounded-xl text-xs font-black">Send</button>
+                </form>
+              </div>
+            </div>
+          )}
+        </div>
+      );
+    }
+
+    ReactDOM.createRoot(document.getElementById('root')).render(<App />);
+  </script>
+</body>
+</html>
